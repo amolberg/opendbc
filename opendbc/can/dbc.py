@@ -22,6 +22,7 @@ from opendbc.car.psa.psacan import psa_checksum
 from opendbc.car.rivian.riviancan import rivian_checksum
 from opendbc.car.ford.fordcan import FORD_CHECKSUM_FIELDS, ford_checksum
 from opendbc.car.mg.mgcan import mg_checksum
+from opendbc.car.mg.mgcanfd import mg_canfd_checksum
 
 
 class SignalType:
@@ -44,6 +45,7 @@ class SignalType:
   FORD_CHECKSUM = 16
   MG_CHECKSUM = 17
   HYUNDAI_CHECKSUM = 18
+  MG_CANFD_CHECKSUM = 19
 
 
 @dataclass
@@ -288,6 +290,8 @@ def get_checksum_state(dbc_name: str) -> ChecksumState | None:
                          checksum_fields=FORD_CHECKSUM_FIELDS)
   elif dbc_name == "mg":
     return ChecksumState(SignalType.MG_CHECKSUM, mg_checksum, mg_setup_signal, checksum_pattern=r"Chksm|^ChLKARespToqPVHSC2$")
+  elif dbc_name == "mg_canfd":
+    return ChecksumState(SignalType.MG_CANFD_CHECKSUM, mg_canfd_checksum)
   elif dbc_name == "rivian_primary_actuator":
     return ChecksumState(SignalType.RIVIAN_CHECKSUM, rivian_checksum, rivian_setup_signal, checksum_pattern=r"_Checksum$")
   return None
