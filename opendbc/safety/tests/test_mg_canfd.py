@@ -16,7 +16,7 @@ class TestMgCanfdSafetyBase(common.CarSafetyTest, common.AngleSteeringSafetyTest
   SAFETY_MODEL = CarParams.SafetyModel.mgCanfd
 
   STANDSTILL_THRESHOLD = 0.1 / 3.6
-  GAS_PRESSED_THRESHOLD = 5
+  GAS_PRESSED_THRESHOLD = 12 * 0.392157  # raw 12 is the last unpressed value (safety: raw > 12U)
 
   STEER_ANGLE_MAX = 90
   DEG_TO_CAN = 16
