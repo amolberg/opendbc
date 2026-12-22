@@ -9,6 +9,15 @@
     (safety_b.state.field) = (safety_a.state.field); \
   } while (false)
 
+// B first, like the safety hooks
+#define SAFETY_RUN(call) \
+  do { \
+    current_copy = &safety_b; \
+    call; \
+    current_copy = &safety_a; \
+    call; \
+  } while (false)
+
 // TODO: time should just be passed into the hooks we expose
 uint32_t timer_cnt = 0;
 uint32_t timer_step = 0;
@@ -60,6 +69,14 @@ void set_controls_allowed(bool c){
 
 void set_alternative_experience(int mode){
   safety_alternative_experience(mode);
+}
+
+void mads_apply_alternative_experience(int mode){
+  SAFETY_RUN(mads_set_alternative_experience(&mode));
+}
+
+void tick_mads_state(bool vm, bool acc_main, bool op_allowed, bool braking, bool steering_disengage){
+  SAFETY_RUN(mads_state_update(vm, acc_main, op_allowed, braking, steering_disengage));
 }
 
 void set_relay_malfunction(bool c){
@@ -226,6 +243,93 @@ bool get_honda_fwd_brake(void){
   return safety.honda_fwd_brake;
 }
 
+// MADS, see sunnypilot/mads.h
+static MADSState *get_mads_state(void) {
+  return &safety.m_mads_state;
+}
+
+bool get_controls_allowed_lateral(void){
+  return safety.controls_allowed_lateral;
+}
+
+bool get_controls_requested_lateral(void){
+  return get_mads_state()->controls_requested_lateral;
+}
+
+bool get_enable_mads(void){
+  return get_mads_state()->system_enabled;
+}
+
+bool get_disengage_lateral_on_brake(void){
+  return get_mads_state()->disengage_lateral_on_brake;
+}
+
+bool get_pause_lateral_on_brake(void){
+  return get_mads_state()->pause_lateral_on_brake;
+}
+
+void set_acc_main_on(bool c){
+  SAFETY_SET(acc_main_on, c);
+}
+
+void set_mads_button_press(int c){
+  SAFETY_SET(mads_button_press, c);
+}
+
+int get_mads_button_press(void){
+  return safety.mads_button_press;
+}
+
+void set_controls_allowed_lateral(bool c){
+  SAFETY_SET(controls_allowed_lateral, c);
+}
+
+bool get_mads_acc_main(void){
+  return safety.m_mads_state.acc_main.current;
+}
+
+int mads_get_current_disengage_reason(void) {
+  return get_mads_state()->current_disengage.active_reason;
+}
+
+void mads_set_current_disengage_reason(int reason) {
+  SAFETY_SET(m_mads_state.current_disengage.active_reason, reason);
+}
+
+void set_controls_requested_lateral(bool c){
+  SAFETY_SET(m_mads_state.controls_requested_lateral, c);
+}
+
+void set_mads_params(bool enable_mads, bool disengage_lateral_on_brake, bool pause_lateral_on_brake){
+  int alt_exp = 0;
+  if (enable_mads) {
+    alt_exp |= ALT_EXP_ENABLE_MADS;
+
+    if (disengage_lateral_on_brake) {
+      alt_exp |= ALT_EXP_MADS_DISENGAGE_LATERAL_ON_BRAKE;
+    } else if (pause_lateral_on_brake) {
+      alt_exp |= ALT_EXP_MADS_PAUSE_LATERAL_ON_BRAKE;
+    } else {
+    }
+  }
+
+  safety_alternative_experience(alt_exp);
+  safety_mads_alternative_experience();
+}
+
+void set_heartbeat_engaged_mads(bool c){
+  safety_heartbeat_mads(c);
+}
+
+// without the controls_allowed check of safety_heartbeat_check
+void mads_heartbeat_check(void){
+  SAFETY_RUN(mads_heartbeat_engaged_check());
+}
+
+void set_steering_disengage(bool c){
+  SAFETY_SET(steering_disengage, c);
+}
+
 void init_tests(void){
   SAFETY_SET(safety_mode_cnt, 2U);  // avoid ignoring relay_malfunction logic
   safety_alternative_experience(0);
@@ -239,4 +343,10 @@ void init_tests(void){
   SAFETY_SET(tesla_autopark, false);
 
   ignition_can_reset();
+
+  // reset MADS state to prevent leaking between tests
+  SAFETY_RUN(mads_set_system_state(false, false, false));
+  SAFETY_SET(mads_button_press, MADS_BUTTON_UNAVAILABLE);
+  safety_heartbeat_mads(false);
+  SAFETY_SET(heartbeat_engaged_mads_mismatches, 0U);
 }
