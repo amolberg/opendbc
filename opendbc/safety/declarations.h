@@ -5,6 +5,7 @@
 #include <stdbool.h>
 
 #include "opendbc/safety/can.h"
+#include "opendbc/safety/sunnypilot/mads_declarations.h"
 
 // from cereal.car.CarParams.SafetyModel
 #define SAFETY_SILENT 0U
@@ -253,6 +254,10 @@ void safety_heartbeat(bool engaged);
 void safety_heartbeat_check(void);
 void safety_alternative_experience(int alt_exp);
 
+// sunnypilot
+void safety_mads_alternative_experience(void);
+void safety_heartbeat_mads(bool engaged_mads);
+
 typedef enum {
   CHRYSLER_RAM_DT,
   CHRYSLER_RAM_HD,
@@ -346,6 +351,13 @@ typedef struct {
   bool volkswagen_resume_button_prev;
   bool volkswagen_brake_pedal_switch;
   bool volkswagen_brake_pressure_detected;
+
+  // MADS, see sunnypilot/mads.h
+  ButtonState mads_button_press;
+  MADSState m_mads_state;
+  bool controls_allowed_lateral;
+  bool heartbeat_engaged_mads;                 // MADS enabled, passed in heartbeat USB command
+  uint32_t heartbeat_engaged_mads_mismatches;  // count of mismatches between heartbeat_engaged_mads and controls_allowed_lateral
 } SafetyState;
 
 typedef struct {

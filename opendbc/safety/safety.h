@@ -197,6 +197,8 @@ static bool rx_hook_copy(const CANPacket_t *msg) {
   // Handles gas, brake, and regen paddle
   generic_rx_checks();
 
+  mads_state_update(safety.vehicle_moving, safety.acc_main_on, safety.controls_allowed, safety.brake_pressed || safety.regen_braking, safety.steering_disengage);
+
   // the relay malfunction hook runs on all incoming rx messages.
   // check all applicable tx msgs for liveness on sending bus.
   // used to detect a relay malfunction or control messages from disabled ECUs like the radar
@@ -285,6 +287,7 @@ static void tick_copy(void) {
     if (status->lagging || !is_msg_valid(i)) {
       rx_checks_invalid = true;
       exit_controls();
+      mads_exit_controls(MADS_DISENGAGE_REASON_LAG);
     }
   }
 
@@ -301,6 +304,8 @@ static void heartbeat_check_copy(void) {
   } else {
     safety.heartbeat_engaged_mismatches = 0U;
   }
+
+  mads_heartbeat_engaged_check();
 }
 
 static void relay_malfunction_set(void) {
@@ -370,11 +375,20 @@ static const safety_hook_config safety_hook_registry[] = {
 };
 
 static int set_hooks_copy(uint16_t mode, uint16_t param) {
+  // sunnypilot: the MADS flags are set before the safety mode, like the alternative experience
+  const bool mads_enabled = safety.m_mads_state.system_enabled;
+  const bool mads_disengage_lateral_on_brake = safety.m_mads_state.disengage_lateral_on_brake;
+  const bool mads_pause_lateral_on_brake = safety.m_mads_state.pause_lateral_on_brake;
+
   // reset state set by safety mode
   safety = (SafetyState){
     .heartbeat_engaged = safety.heartbeat_engaged,
     .heartbeat_engaged_mismatches = safety.heartbeat_engaged_mismatches,
+    .heartbeat_engaged_mads = safety.heartbeat_engaged_mads,
+    .mads_button_press = MADS_BUTTON_UNAVAILABLE,
   };
+
+  mads_set_system_state(mads_enabled, mads_disengage_lateral_on_brake, mads_pause_lateral_on_brake);
 
   safety_config cfg = {0};
 
@@ -447,6 +461,19 @@ void safety_heartbeat(bool engaged) {
 void safety_alternative_experience(int alt_exp) {
   safety_a.setup.alternative_experience = alt_exp;
   safety_b.setup.alternative_experience = alt_exp;
+}
+
+// set after safety_alternative_experience, before set_safety_hooks
+void safety_mads_alternative_experience(void) {
+  current_copy = &safety_b;
+  mads_set_alternative_experience(&safety_setup.alternative_experience);
+  current_copy = &safety_a;
+  mads_set_alternative_experience(&safety_setup.alternative_experience);
+}
+
+void safety_heartbeat_mads(bool engaged_mads) {
+  safety_a.state.heartbeat_engaged_mads = engaged_mads;
+  safety_b.state.heartbeat_engaged_mads = engaged_mads;
 }
 
 void safety_heartbeat_check(void) {

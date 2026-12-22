@@ -1232,13 +1232,15 @@ class CarSafetyTest(SafetyTest):
     return builders
 
   def _rx_invalid(self, msg, err_msg):
-    """Whether msg fails RX. A failing msg must disengage, and change nothing but the RX status"""
+    """Whether msg fails RX. A failing msg must disengage, and change nothing but the RX status and the MADS edges"""
     rx_status_start = libsafety_py.ffi.offsetof("SafetyState", "rx_status")
     rx_status_end = rx_status_start + libsafety_py.ffi.sizeof(self.safety.safety_a.state.rx_status)
+    mads_start = libsafety_py.ffi.offsetof("SafetyState", "m_mads_state")
+    mads_end = mads_start + libsafety_py.ffi.sizeof("MADSState")
 
     def state():
       buf = state_buffer("safety_a")[:]
-      return buf[:rx_status_start] + buf[rx_status_end:]
+      return buf[:rx_status_start] + buf[rx_status_end:mads_start] + buf[mads_end:]
 
     self.safety.set_controls_allowed(True)
     before = state()
