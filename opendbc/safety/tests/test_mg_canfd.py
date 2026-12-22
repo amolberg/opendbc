@@ -4,6 +4,7 @@ import unittest
 from opendbc.car.mg.values import CarControllerParams, MgSafetyFlags
 from opendbc.car.structs import CarParams
 import opendbc.safety.tests.common as common
+from opendbc.safety.tests import mads_common
 
 LKA_CMD = 0x89
 ACC_CMD = 0x16E
@@ -268,6 +269,301 @@ class TestMgCanfdLongitudinalSafety(TestMgCanfdSafetyBase):
       self.assertEqual(not braking, self._tx(self._acc_cmd_msg(1)))
       self.assertEqual(not braking, self._tx(self._acc_cmd_msg(2, 1., torque_act=True)))
       self.assertTrue(self.safety.get_controls_allowed())
+
+
+# *** TuxPilot MADS v1 (proposal 0001, section 8.1) ***
+# v1 adds no MG4 MADS input: no main switch and no lateral button. Lateral is granted only on the rising edge of
+# controls_allowed (unified engagement), and the v1 brake mode is "disengage" (ALT_EXP 1024 | 2048).
+
+class MgCanfdMadsTests:
+  """MG4 cases of proposal 0001 section 8.1, mixed into the two MADS classes. Not a TestCase, so it is not collected"""
+
+  def setUp(self):
+    super().setUp()  # the car's setUp; SafetyTestBase does not chain further
+    mads_common.MadsSafetyTestBase.setUp(self)  # MADS disabled, heartbeat_engaged_mads set
+
+  def _engage(self):
+    raise NotImplementedError
+
+  def _cancel(self):
+    raise NotImplementedError
+
+  def _lka_ok(self) -> bool:
+    return self._tx(self._lateral_steer_msg())
+
+  def _lateral_only(self):
+    """lateral-only through the real path: engage, then cancel the speed control"""
+    self.safety.set_mads_params(True, True, False)
+    self._engage()
+    self._cancel()
+    self.assertFalse(self.safety.get_controls_allowed())
+    self.assertTrue(self.safety.get_controls_allowed_lateral())
+
+  # 1.
+  def test_lka_cmd_needs_rising_edge(self):
+    for enable_mads in (True, False):
+      with self.subTest(enable_mads=enable_mads):
+        self.setUp()
+        self.safety.set_mads_params(enable_mads, True, False)
+        self.assertFalse(self._lka_ok())
+
+        self._engage()
+        self.assertTrue(self.safety.get_controls_allowed())
+        self.assertEqual(enable_mads, self.safety.get_controls_allowed_lateral())
+        self.assertTrue(self._lka_ok())
+
+        self._cancel()
+        self.assertFalse(self.safety.get_controls_allowed())
+        self.assertEqual(enable_mads, self.safety.get_controls_allowed_lateral())
+        self.assertEqual(enable_mads, self._lka_ok())
+
+  def test_lateral_never_from_level(self):
+    # no edge, no lateral: MADS enabled while controls_allowed is already set, the heartbeat, or speed frames alone
+    self.safety.set_controls_allowed(True)
+    self._rx(self._speed_msg(0))
+    self.safety.set_mads_params(True, True, False)
+    for speed in (0, 10, 0):
+      self._rx(self._speed_msg(speed))
+      self.assertFalse(self.safety.get_controls_allowed_lateral())
+    self.safety.set_controls_allowed(False)
+    self.safety.set_heartbeat_engaged_mads(True)
+    for speed in (0, 10, 0):
+      self._rx(self._speed_msg(speed))
+      self.safety.safety_heartbeat_check()
+      self.assertFalse(self.safety.get_controls_allowed_lateral())
+    self.assertFalse(self._lka_ok())
+
+  # 2. and 3.: the lateral permission changes no longitudinal TX decision
+  def _long_tx_msgs(self):
+    msgs = [self._acc_cmd_msg(acc_sts) for acc_sts in range(8)]
+    for request in ({"go_req": True}, {"decel_req": True}, {"torque_act": True}, {"accel": 0.005}, {"accel": -0.005},
+                    {"torque_req": CarControllerParams.TORQUE_IDLE + 1}, {"torque_act": True, "torque_req": CarControllerParams.TORQUE_MAX}):
+      msgs += [self._acc_cmd_msg(1, **request), self._acc_cmd_msg(2, **request), self._acc_cmd_msg(5, **request)]
+    msgs.append(self.packer.make_can_msg_safety("CRUISE_BUTTONS", 2, {}))
+    for button in ("BtnSet", "BtnUp", "BtnDown", "BtnClick", "BtnGapLeft", "BtnGapRight"):
+      msgs.append(self.packer.make_can_msg_safety("CRUISE_BUTTONS", 2, {button: 1}))
+    return msgs
+
+  def test_lateral_only_long_tx_unchanged(self):
+    for speed in (0., 10.):
+      for msg_idx in range(len(self._long_tx_msgs())):
+        results = []
+        for controls_allowed_lateral in (False, True):
+          self.setUp()
+          self.safety.set_mads_params(True, True, False)
+          self._rx(self._speed_msg(speed))
+          self.safety.set_controls_allowed(False)
+          self.safety.set_controls_allowed_lateral(controls_allowed_lateral)
+          results.append(self._tx(self._long_tx_msgs()[msg_idx]))
+          self.assertFalse(self.safety.get_longitudinal_allowed())
+        self.assertEqual(results[0], results[1], (speed, msg_idx))
+
+  def test_lateral_only_acc_cmd_blocked(self):
+    self._lateral_only()
+    requests = ({"go_req": True}, {"decel_req": True}, {"torque_act": True}, {"accel": 0.005}, {"accel": -0.005},
+                {"torque_req": CarControllerParams.TORQUE_IDLE + 1})
+    for acc_sts in range(8):
+      if acc_sts != 1:
+        self.assertFalse(self._tx(self._acc_cmd_msg(acc_sts)), acc_sts)
+      for request in requests:
+        self.assertFalse(self._tx(self._acc_cmd_msg(acc_sts, **request)), (acc_sts, request))
+    # only the inactive Stand By frame of op-long passes; the stock config does not send ACC_CMD at all
+    self.assertEqual(self.LONGITUDINAL, self._tx(self._acc_cmd_msg(1)))
+    self.assertTrue(self._lka_ok())
+
+  # 6. brake modes, moving and at standstill
+  def _brake_case(self, mads_flags, speed):
+    self.setUp()
+    self.safety.set_mads_params(*mads_flags)
+    self._rx(self._user_brake_msg(False))
+    self._rx(self._speed_msg(speed))
+    self._engage()
+    self.assertTrue(self.safety.get_controls_allowed_lateral())
+    self._rx(self._user_brake_msg(True))
+    held = self.safety.get_controls_allowed_lateral()
+    self._rx(self._speed_msg(speed))
+    self.assertEqual(held, self.safety.get_controls_allowed_lateral())
+    self._rx(self._user_brake_msg(False))
+    self._rx(self._speed_msg(speed))
+    released = self.safety.get_controls_allowed_lateral()
+    self.assertFalse(self.safety.get_controls_allowed())
+    return held, released
+
+  def test_brake_modes(self):
+    # (enable, disengage, pause): lateral (while held, after release)
+    modes = {(True, True, False): (False, False),   # disengage, the v1 default
+             (True, False, True): (False, True),    # pause, back on release when the brake was the only reason
+             (True, False, False): (True, True)}    # remain
+    for flags, expected in modes.items():
+      for speed in (0., 10.):
+        with self.subTest(flags=flags, speed=speed):
+          self.assertEqual(expected, self._brake_case(flags, speed))
+
+  def test_engage_with_brake_held(self):
+    # at standstill the brake may be held while engaging: there is no brake edge then. Moving, the held brake exits
+    # controls in the same frame, so there is no controls_allowed edge and no lateral
+    for flags, standstill_lat in (((True, True, False), True), ((True, False, True), False), ((True, False, False), True)):
+      for speed in (0., 10.):
+        with self.subTest(flags=flags, speed=speed):
+          self.setUp()
+          self.safety.set_mads_params(*flags)
+          self._rx(self._speed_msg(speed))
+          self._rx(self._user_brake_msg(True))
+          self._engage()
+          self.assertEqual(standstill_lat if speed == 0. else False, self.safety.get_controls_allowed_lateral())
+          self._rx(self._user_brake_msg(False))
+          # pause: the pending request is granted on release, at standstill only
+          self.assertEqual(speed == 0., self.safety.get_controls_allowed_lateral())
+
+  # 7. RX lag and RX check failures clear lateral at the next tick
+  def test_rx_lag_clears_lateral(self):
+    lag_us = 1000000
+    for stale in range(self.safety.get_rx_checks_len()):
+      for age, kept in ((lag_us, True), (lag_us + 1, False)):
+        with self.subTest(stale=stale, age=age):
+          self.setUp()
+          self._lateral_only()
+          self.safety.set_timer(2 * lag_us)
+          self.safety.set_rx_checks_received(stale, age)
+          self.safety.safety_tick()
+          self.assertEqual(kept, self.safety.get_controls_allowed_lateral())
+          self.assertEqual(kept, self._lka_ok())
+
+  def _rx_checked_msgs(self):
+    # (frame, checksum byte) of every MG4 RX check
+    msgs = [(self._angle_meas_msg(0), 4), (self._speed_msg(0), 28), (self._user_gas_msg(0), 28), (self._acc_cmd_msg(1, bus=2), 4)]
+    if self.LONGITUDINAL:
+      msgs.append((self.packer.make_can_msg_safety("CRUISE_BUTTONS", 0, {}), 4))
+    return msgs
+
+  def test_bad_checksum_clears_lateral(self):
+    self.assertEqual(self.safety.get_rx_checks_len(), len(self._rx_checked_msgs()))
+    for i in range(len(self._rx_checked_msgs())):
+      with self.subTest(msg=i):
+        self.setUp()
+        self._lateral_only()
+        self.safety.set_timer(0)
+        self.safety.set_rx_checks_received(-1, 0)
+        msg, checksum_byte = self._rx_checked_msgs()[i]
+        msg[0].data[checksum_byte] ^= 0x1
+        self.assertFalse(self._rx(msg))
+        self.safety.safety_tick()
+        self.assertFalse(self.safety.get_controls_allowed_lateral())
+        self.assertFalse(self._lka_ok())
+
+  # 8. heartbeat
+  def test_heartbeat_mads_mismatch(self):
+    self._lateral_only()
+    self.safety.set_heartbeat_engaged_mads(False)
+    for _ in range(2):
+      self.safety.safety_heartbeat_check()
+    self.assertTrue(self.safety.get_controls_allowed_lateral())
+    # a new engagement resets the count
+    self._engage()
+    self._cancel()
+    for _ in range(2):
+      self.safety.safety_heartbeat_check()
+    self.assertTrue(self.safety.get_controls_allowed_lateral())
+    self.safety.safety_heartbeat_check()
+    self.assertFalse(self.safety.get_controls_allowed_lateral())
+    self.assertFalse(self._lka_ok())
+
+  # 9. safety mode init
+  def test_mode_init_clears_lateral_keeps_flags(self):
+    self._lateral_only()
+    self._reset_safety_hooks()
+    self.assertFalse(self.safety.get_controls_allowed_lateral())
+    self.assertTrue(self.safety.get_enable_mads())
+    self.assertTrue(self.safety.get_disengage_lateral_on_brake())
+    self.assertFalse(self.safety.get_pause_lateral_on_brake())
+    self.assertFalse(self._lka_ok())
+    # the alternative experience set before the mode, as pandad does, still works after it
+    self._engage()
+    self._cancel()
+    self.assertTrue(self.safety.get_controls_allowed_lateral())
+    self.assertFalse(self.safety.get_controls_allowed())
+
+  def test_mode_init_keeps_heartbeat_mads(self):
+    # the heartbeat value survives a mode change, like heartbeat_engaged, so lateral is not dropped after it
+    self.safety.set_heartbeat_engaged_mads(True)
+    self.safety.set_mads_params(True, True, False)
+    self._reset_safety_hooks()
+    self._lateral_only()
+    for _ in range(3):
+      self.safety.safety_heartbeat_check()
+    self.assertTrue(self.safety.get_controls_allowed_lateral())
+
+
+class TestMgCanfdStockMadsSafety(MgCanfdMadsTests, TestMgCanfdStockSafety, mads_common.MadsSafetyTestBase):
+  def _engage(self):
+    self._rx(self._pcm_status_msg(False))
+    self._rx(self._pcm_status_msg(True))
+
+  def _cancel(self):
+    self._rx(self._pcm_status_msg(False))
+
+  # 5.
+  def test_acc_sts_edges(self):
+    for engaged_sts in range(2, 7):
+      for dropped_sts in (0, 1, 7):
+        with self.subTest(engaged=engaged_sts, dropped=dropped_sts):
+          self.setUp()
+          self.safety.set_mads_params(True, True, False)
+          self._rx(self._acc_cmd_msg(1, bus=2))
+          self.assertFalse(self.safety.get_controls_allowed_lateral())
+          self._rx(self._acc_cmd_msg(engaged_sts, bus=2))
+          self.assertTrue(self.safety.get_controls_allowed())
+          self.assertTrue(self.safety.get_controls_allowed_lateral())
+          self._rx(self._acc_cmd_msg(dropped_sts, bus=2))
+          self.assertFalse(self.safety.get_controls_allowed())
+          self.assertTrue(self.safety.get_controls_allowed_lateral())
+
+  def test_lka_state_unchanged(self):
+    # the hands-on warning forward does not depend on engagement, lateral-only included
+    self._lateral_only()
+    for hands_on_warn_lvl in range(4):
+      self.assertTrue(self._tx(self.packer.make_can_msg_safety("LKA_STATE", 0, {"HandsOnWarnLvl": hands_on_warn_lvl})))
+
+
+class TestMgCanfdLongitudinalMadsSafety(MgCanfdMadsTests, TestMgCanfdLongitudinalSafety, mads_common.MadsSafetyTestBase):
+  def _press(self, button):
+    self._rx(self._button_msg(**{button: 1}))
+    self._rx(self._button_msg())
+
+  def _engage(self):
+    self._rx(self._button_msg())
+    if not self.safety.get_controls_allowed():
+      self._press("BtnSet")
+
+  def _cancel(self):
+    if self.safety.get_controls_allowed():
+      self._press("BtnSet")
+
+  # 4.
+  def test_set_and_up_in_lateral_only(self):
+    for button in ("BtnSet", "BtnUp"):
+      with self.subTest(button=button):
+        self.setUp()
+        self._lateral_only()
+        self._press(button)
+        self.assertTrue(self.safety.get_controls_allowed())
+        self.assertTrue(self.safety.get_controls_allowed_lateral())
+        self.assertTrue(self._tx(self._acc_cmd_msg(2, torque_act=True)))
+        self._press("BtnSet")
+        self.assertFalse(self.safety.get_controls_allowed())
+        self.assertTrue(self.safety.get_controls_allowed_lateral())
+        self.assertFalse(self._tx(self._acc_cmd_msg(2, torque_act=True)))
+        self.assertTrue(self._lka_ok())
+
+  def test_other_buttons_lateral_only(self):
+    # no other cruise button changes either permission
+    for button in ("BtnDown", "BtnClick", "BtnGapLeft", "BtnGapRight"):
+      with self.subTest(button=button):
+        self.setUp()
+        self._lateral_only()
+        self._press(button)
+        self.assertFalse(self.safety.get_controls_allowed())
+        self.assertTrue(self.safety.get_controls_allowed_lateral())
 
 
 if __name__ == "__main__":
