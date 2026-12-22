@@ -4,6 +4,7 @@ from opendbc.can.parser import CANParser
 from opendbc.car import Bus, structs
 from opendbc.car.interfaces import CarStateBase
 from opendbc.car.mg.values import DBC, MgFlags, CarControllerParams
+from opendbc.car.mg.blindspot import update_blindspot
 from opendbc.car.common.conversions import Conversions as CV
 
 GearShifter = structs.CarState.GearShifter
@@ -162,6 +163,9 @@ class CarState(CarStateBase):
                         cp.vl["DOORS"]["FrontPsngDoorOpen"],
                         cp.vl["DOORS"]["RearLeftDoorOpen"],
                         cp.vl["DOORS"]["RearRightDoorOpen"]])
+
+    # Blind spot (TuxPilot), False until the signal is confirmed, see blindspot.py
+    ret.leftBlindspot, ret.rightBlindspot = update_blindspot(can_parsers)
 
     return ret
 
