@@ -255,25 +255,21 @@ class MgCanfdRandomInput:
 
 
 class TestMadsOffDifferential(unittest.TestCase):
-  @classmethod
-  def setUpClass(cls):
-    cls.tmp = tempfile.TemporaryDirectory()
-    base_root = Path(cls.tmp.name) / "base"
-    base_root.mkdir()
+  # both libraries are built from source here, so mutation.py's mutants never reach this test
+  def setUp(self):
+    tmp = tempfile.TemporaryDirectory()
+    self.addCleanup(tmp.cleanup)
+    self.tmp = tmp.name
+    self.base_root = Path(tmp.name) / "base"
+    self.base_root.mkdir()
     try:
       archive = subprocess.run(["git", "-C", str(ROOT), "archive", MADS_DIFF_BASE, "opendbc/safety"], check=True, capture_output=True).stdout
     except (subprocess.CalledProcessError, FileNotFoundError) as e:
-      cls.tmp.cleanup()
       raise unittest.SkipTest(f"pre-MADS commit {MADS_DIFF_BASE} not available (shallow clone?): {e}") from e
-    subprocess.run(["tar", "-x", "-C", str(base_root)], input=archive, check=True)
-    cls.base_root = base_root
-
-  @classmethod
-  def tearDownClass(cls):
-    cls.tmp.cleanup()
+    subprocess.run(["tar", "-x", "-C", str(self.base_root)], input=archive, check=True)
 
   def test_random_mg4_frames(self):
-    diff = MadsOffDifferential(self, self.tmp.name, self.base_root)
+    diff = MadsOffDifferential(self, self.tmp, self.base_root)
     mode = CarParams.SafetyModel.mgCanfd
     engaged = 0
     for param in (0, 1):  # stock ACC, op-long
@@ -318,7 +314,7 @@ class TestMadsOffDifferential(unittest.TestCase):
       files = [Path(f) for f in route.split(":")]
     self.assertTrue(files)
 
-    diff = MadsOffDifferential(self, self.tmp.name, self.base_root)
+    diff = MadsOffDifferential(self, self.tmp, self.base_root)
     mode = CarParams.SafetyModel.mgCanfd
     totals = {}
     for param in (0, 1):
