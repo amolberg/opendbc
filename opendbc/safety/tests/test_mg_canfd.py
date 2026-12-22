@@ -275,8 +275,8 @@ class TestMgCanfdLongitudinalSafety(TestMgCanfdSafetyBase):
 # v1 adds no MG4 MADS input: no main switch and no lateral button. Lateral is granted only on the rising edge of
 # controls_allowed (unified engagement), and the v1 brake mode is "disengage" (ALT_EXP 1024 | 2048).
 
-class MgCanfdMadsTests:
-  """MG4 cases of proposal 0001 section 8.1, mixed into the two MADS classes. Not a TestCase, so it is not collected"""
+class MgCanfdMadsSafetyTestBase(TestMgCanfdSafetyBase, mads_common.MadsSafetyTestBase):
+  """MG4 cases of proposal 0001 section 8.1, for the two MADS classes (a *Base class: skipped on its own)"""
 
   def setUp(self):
     super().setUp()  # the car's setUp; SafetyTestBase does not chain further
@@ -494,7 +494,7 @@ class MgCanfdMadsTests:
     self.assertTrue(self.safety.get_controls_allowed_lateral())
 
 
-class TestMgCanfdStockMadsSafety(MgCanfdMadsTests, TestMgCanfdStockSafety, mads_common.MadsSafetyTestBase):
+class TestMgCanfdStockMadsSafety(MgCanfdMadsSafetyTestBase, TestMgCanfdStockSafety):
   def _engage(self):
     self._rx(self._pcm_status_msg(False))
     self._rx(self._pcm_status_msg(True))
@@ -525,7 +525,7 @@ class TestMgCanfdStockMadsSafety(MgCanfdMadsTests, TestMgCanfdStockSafety, mads_
       self.assertTrue(self._tx(self.packer.make_can_msg_safety("LKA_STATE", 0, {"HandsOnWarnLvl": hands_on_warn_lvl})))
 
 
-class TestMgCanfdLongitudinalMadsSafety(MgCanfdMadsTests, TestMgCanfdLongitudinalSafety, mads_common.MadsSafetyTestBase):
+class TestMgCanfdLongitudinalMadsSafety(MgCanfdMadsSafetyTestBase, TestMgCanfdLongitudinalSafety):
   def _press(self, button):
     self._rx(self._button_msg(**{button: 1}))
     self._rx(self._button_msg())

@@ -51,16 +51,16 @@ class LateralPermissionSafety:
     self._lib.set_controls_allowed_lateral(lateral)
 
 
-class LateralPermissionTests:
+class LateralPermissionTestBase(common.SafetyTestBase):
   def setUp(self):
     super().setUp()
     self.safety.set_mads_params(*MG4_V1_MADS_PARAMS)
     self.safety = LateralPermissionSafety(self.safety)
 
 
-def lateral_permission_class(base: type, extra_tests: set[str] = frozenset()) -> type:
+def lateral_permission_class(base: type, extra_tests: frozenset[str] = frozenset()) -> type:
   name = base.__name__.removesuffix("Safety") + "LateralPermissionSafety"
-  cls = type(name, (LateralPermissionTests, base), {"__module__": __name__})
+  cls = type(name, (LateralPermissionTestBase, base), {"__module__": __name__})
   keep = STEERING_TESTS | extra_tests
   for attr in dir(cls):
     if attr.startswith("test_") and attr not in keep:
@@ -69,8 +69,8 @@ def lateral_permission_class(base: type, extra_tests: set[str] = frozenset()) ->
   return cls
 
 
-MG4_LATERAL_TESTS = {"test_lka_cmd_sts", "test_lka_torque_limit", "test_lka_cmd_unknown_field"}
-FORD_LATERAL_TESTS = {"test_steer_allowed", "test_curvature_rate_limits", "test_curvature_violation", "test_max_lateral_acceleration"}
+MG4_LATERAL_TESTS = frozenset({"test_lka_cmd_sts", "test_lka_torque_limit", "test_lka_cmd_unknown_field"})
+FORD_LATERAL_TESTS = frozenset({"test_steer_allowed", "test_curvature_rate_limits", "test_curvature_violation", "test_max_lateral_acceleration"})
 LATERAL_PERMISSION_CASES = (
   (test_mg_canfd.TestMgCanfdStockSafety, MG4_LATERAL_TESTS),          # steer_angle_cmd_checks
   (test_mg_canfd.TestMgCanfdLongitudinalSafety, MG4_LATERAL_TESTS),
