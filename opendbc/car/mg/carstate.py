@@ -109,6 +109,13 @@ class CarState(CarStateBase):
     ret.standstill = cp.vl["ESP_SPEED"]["VehSpdAvg"] < 0.1
     ret.yawRate = cp.vl["ESP_ACCEL"]["YawRate"] * CV.DEG_TO_RAD
 
+    # Wheel speeds (TuxPilot). WhlSpdFR only has a coarser resolution (0.03125 km/h), its scale matches
+    # VehSpdAvg like the other wheels (checked on route 73d49d6e14131585/00000122--524c127afa)
+    ret.wheelSpeeds.fl = cp.vl["ESP_ACCEL"]["WhlSpdFL"] * CV.KPH_TO_MS
+    ret.wheelSpeeds.fr = cp.vl["ESP_ACCEL"]["WhlSpdFR"] * CV.KPH_TO_MS
+    ret.wheelSpeeds.rl = cp.vl["ESP_ACCEL"]["WhlSpdRL"] * CV.KPH_TO_MS
+    ret.wheelSpeeds.rr = cp.vl["ESP_ACCEL"]["WhlSpdRR"] * CV.KPH_TO_MS
+
     # Gas pedal
     ret.gasPressed = cp.vl["GAS_PEDAL"]["GasPdlPos"] > CarControllerParams.GAS_PRESSED_THRESHOLD
 
