@@ -19,7 +19,7 @@ def make_ci() -> CarInterface:
 
 class TestMG4CarStateTux(unittest.TestCase):
   def setUp(self):
-    self.packer = CANPacker("mg_canfd")
+    self.packer = CANPacker("mg4")
     self.ci = make_ci()
     self.t = 0
 
