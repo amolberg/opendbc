@@ -98,9 +98,13 @@ static void mg4_rx_hook(const CANPacket_t *msg) {
     uint8_t buttons = (uint8_t)(((msg->data[5] >> 5) & 1U) | (((msg->data[7] >> 7) & 1U) << 1));
     uint8_t released = (uint8_t)(safety.mg4_buttons_prev & (uint8_t)~buttons);
     if ((released & 1U) != 0U) {
-      safety.controls_allowed = !safety.controls_allowed;
+      if (safety.controls_allowed) {
+        exit_controls();
+      } else {
+        enter_controls();
+      }
     } else if ((released & 2U) != 0U) {
-      safety.controls_allowed = true;
+      enter_controls();
     } else {
     }
     safety.mg4_buttons_prev = buttons;
